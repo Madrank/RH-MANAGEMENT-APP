@@ -1,12 +1,27 @@
-import { useQuery } from '@apollo/client'
-import { GET_MY_PAYSLIPS } from '../graphql/queries'
+import { useState, useEffect } from 'react'
+import { supabase } from '../lib/supabase'
 import { FileText, Download, Euro, TrendingUp, TrendingDown } from 'lucide-react'
 
 const monthNames = ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre']
 
 export default function PaySlips() {
-  const { data } = useQuery(GET_MY_PAYSLIPS)
-  const slips = data?.myPaySlips || []
+  const [slips, setSlips] = useState([])
+
+  useEffect(() => {
+    load()
+  }, [])
+
+  async function load() {
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) return
+    const { data } = await supabase.from('pay_slips').select('*').eq('employee_id', user.id).order('year', { ascending: false }).order('month', { ascending: false })
+    setSlips((data || []).map(s => ({
+      id: s.id, month: s.month, year: s.year,
+      grossSalary: Number(s.gross_salary), netSalary: Number(s.net_salary),
+      bonuses: Number(s.bonuses), status: s.status, paidAt: s.paid_at,
+      deductions: s.deductions
+    })))
+  }
 
   const totalNet = slips.reduce((s, p) => s + p.netSalary, 0)
   const totalGross = slips.reduce((s, p) => s + p.grossSalary, 0)
@@ -47,7 +62,7 @@ export default function PaySlips() {
         {slips.length > 0 ? (
           slips.map((slip) => {
             const d = slip.deductions || {}
-            const totalDeductions = (d.taxes || 0) + (d.socialSecurity || 0) + (d.retirement || 0) + (d.healthInsurance || 0)
+            const totalDeductions = Number(d.taxes || 0) + Number(d.social_security || d.socialSecurity || 0) + Number(d.retirement || 0) + Number(d.health_insurance || d.healthInsurance || 0)
             return (
               <div key={slip.id} className="p-6 rounded-2xl border border-slate-700/60 bg-slate-800/30 hover:border-teal-500/20 transition-colors">
                 <div className="flex items-center justify-between mb-4">

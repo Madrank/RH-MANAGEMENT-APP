@@ -1,18 +1,62 @@
-import { useQuery, useMutation } from '@apollo/client'
-import { GET_MY_ONBOARDING, GET_ME } from '../graphql/queries'
-import { COMPLETE_TASK } from '../graphql/mutations'
+import { useState, useEffect } from 'react'
+import { supabase } from '../lib/supabase'
 import { Rocket, CheckCircle, Circle, Gift, User } from 'lucide-react'
 
-const categoryIcons = {
-  it: '🖥️', admin: '📋', hr: '👤', team: '👥',
-}
+const categoryIcons = { it: '🖥️', admin: '📋', hr: '👤', team: '👥' }
 
 export default function OnboardingPage() {
-  const { data: onbData, loading } = useQuery(GET_MY_ONBOARDING)
-  const { data: userData } = useQuery(GET_ME)
-  const [completeTask] = useMutation(COMPLETE_TASK, { refetchQueries: [GET_MY_ONBOARDING, GET_ME] })
+  const [onboarding, setOnboarding] = useState(null)
+  const [points, setPoints] = useState(0)
+  const [loading, setLoading] = useState(true)
 
-  const onboarding = onbData?.myOnboarding
+  useEffect(() => { load() }, [])
+
+  async function getUserId() {
+    const { data: { user } } = await supabase.auth.getUser()
+    return user?.id
+  }
+
+  async function load() {
+    const userId = await getUserId()
+    if (!userId) { setLoading(false); return }
+
+    const { data: p } = await supabase.from('profiles').select('points').eq('id', userId).single()
+    setPoints(p?.points || 0)
+
+    const { data: ob } = await supabase
+      .from('onboardings')
+      .select('*, buddy:profiles!onboardings_buddy_id_fkey(first_name, last_name)')
+      .eq('employee_id', userId)
+      .maybeSingle()
+
+    if (ob) {
+      setOnboarding({
+        id: ob.id, startDate: ob.start_date, progress: ob.progress, completed: ob.completed,
+        buddy: ob.buddy ? { firstName: ob.buddy.first_name, lastName: ob.buddy.last_name } : null,
+        tasks: (ob.tasks || []).map(t => ({
+          title: t.title, description: t.description, category: t.category,
+          points: t.points, completed: t.completed, completedAt: t.completedAt
+        }))
+      })
+    }
+    setLoading(false)
+  }
+
+  async function handleCompleteTask(taskTitle) {
+    const userId = await getUserId()
+    if (!userId || !onboarding) return
+
+    const tasks = onboarding.tasks.map(t =>
+      t.title === taskTitle ? { ...t, completed: true, completedAt: new Date().toISOString() } : t
+    )
+    const completedCount = tasks.filter(t => t.completed).length
+    const progress = Math.round((completedCount / tasks.length) * 100)
+
+    await supabase.from('onboardings').update({ tasks, progress }).eq('employee_id', userId)
+    await supabase.from('profiles').update({ points: points + 10 }).eq('id', userId)
+
+    load()
+  }
 
   if (loading) return <p className="text-slate-400">Chargement...</p>
 
@@ -94,7 +138,7 @@ export default function OnboardingPage() {
                     {task.completed ? (
                       <CheckCircle size={20} className="text-emerald-400" />
                     ) : (
-                      <button onClick={() => completeTask({ variables: { taskTitle: task.title } })}
+                      <button onClick={() => handleCompleteTask(task.title)}
                         className="p-1.5 rounded-lg border border-slate-600 text-slate-400 hover:border-teal-400 hover:text-teal-400 transition-all">
                         <Circle size={16} />
                       </button>
@@ -105,10 +149,10 @@ export default function OnboardingPage() {
             </div>
           </div>
 
-          {userData?.me?.points > 0 && (
+          {points > 0 && (
             <div className="p-6 rounded-2xl border border-slate-700/60 bg-slate-800/30 text-center">
               <Gift size={32} className="mx-auto mb-2 text-teal-400" />
-              <p className="text-lg font-semibold text-white">{userData.me.points} points accumulés</p>
+              <p className="text-lg font-semibold text-white">{points} points accumulés</p>
               <p className="text-sm text-slate-400">Continuez à compléter des tâches pour gagner plus de points et débloquer des badges !</p>
             </div>
           )}

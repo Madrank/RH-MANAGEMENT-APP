@@ -1,10 +1,6 @@
-import { useState } from 'react'
-import { useQuery, useMutation, gql } from '@apollo/client'
-import { GET_MY_LEAVES, GET_PENDING_LEAVES, GET_ME } from '../graphql/queries'
-import { CREATE_LEAVE, APPROVE_LEAVE, REJECT_LEAVE } from '../graphql/mutations'
+import { useState, useEffect } from 'react'
+import { supabase } from '../lib/supabase'
 import { Plus, Check, X, Clock, CheckCircle, XCircle } from 'lucide-react'
-
-const DASHBOARD_LEAVES = gql`query LeavesCount { dashboardStats { pendingLeaves } }`
 
 const typeLabels = { paid: 'Payés', sick: 'Maladie', personal: 'Personnels' }
 const typeColors = {
@@ -22,22 +18,72 @@ const statusColors = {
 export default function Leaves() {
   const [showForm, setShowForm] = useState(false)
   const [form, setForm] = useState({ type: 'paid', startDate: '', endDate: '', reason: '' })
+  const [myLeaves, setMyLeaves] = useState([])
+  const [pendingLeaves, setPendingLeaves] = useState([])
+  const [leaveBalance, setLeaveBalance] = useState(null)
+  const [userId, setUserId] = useState(null)
+  const [profile, setProfile] = useState(null)
 
-  const { data: myLeaves } = useQuery(GET_MY_LEAVES)
-  const { data: pending } = useQuery(GET_PENDING_LEAVES)
-  const { data: me } = useQuery(GET_ME)
-  const [createLeave] = useMutation(CREATE_LEAVE, { refetchQueries: [GET_MY_LEAVES, GET_PENDING_LEAVES, DASHBOARD_LEAVES] })
-  const [approve] = useMutation(APPROVE_LEAVE, { refetchQueries: [GET_MY_LEAVES, GET_PENDING_LEAVES, DASHBOARD_LEAVES] })
-  const [reject] = useMutation(REJECT_LEAVE, { refetchQueries: [GET_MY_LEAVES, GET_PENDING_LEAVES, DASHBOARD_LEAVES] })
+  useEffect(() => { init() }, [])
 
-  const handleSubmit = async (e) => {
+  async function init() {
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) return
+    setUserId(user.id)
+
+    const { data: p } = await supabase.from('profiles').select('role').eq('id', user.id).single()
+    setProfile(p)
+
+    const { data: lb } = await supabase.from('leave_balances').select('*').eq('employee_id', user.id).single()
+    setLeaveBalance(lb)
+
+    const { data: leaves } = await supabase.from('leaves').select('*').eq('employee_id', user.id).order('created_at', { ascending: false })
+    setMyLeaves((leaves || []).map(l => ({
+      id: l.id, type: l.type, startDate: l.start_date, endDate: l.end_date,
+      reason: l.reason, status: l.status, createdAt: l.created_at,
+      approvedBy: l.approved_by ? { id: l.approved_by } : null
+    })))
+
+    if (p?.role === 'admin') {
+      const { data: pl } = await supabase
+        .from('leaves')
+        .select('*, profiles!leaves_employee_id_fkey(first_name, last_name, position, department)')
+        .eq('status', 'pending')
+        .order('created_at', { ascending: false })
+      setPendingLeaves((pl || []).map(l => ({
+        id: l.id, type: l.type, startDate: l.start_date, endDate: l.end_date,
+        reason: l.reason, status: l.status,
+        employee: {
+          id: l.employee_id, fullName: `${l.profiles?.first_name || ''} ${l.profiles?.last_name || ''}`,
+          position: l.profiles?.position, department: l.profiles?.department
+        }
+      })))
+    }
+  }
+
+  async function handleSubmit(e) {
     e.preventDefault()
-    if (!form.startDate || !form.endDate) return
-    try {
-      await createLeave({ variables: { input: form } })
+    if (!form.startDate || !form.endDate || !userId) return
+    const { error } = await supabase.from('leaves').insert({
+      employee_id: userId, type: form.type,
+      start_date: form.startDate, end_date: form.endDate,
+      reason: form.reason || null
+    })
+    if (!error) {
       setForm({ type: 'paid', startDate: '', endDate: '', reason: '' })
       setShowForm(false)
-    } catch (err) { console.error(err) }
+      init()
+    }
+  }
+
+  async function handleApprove(id) {
+    await supabase.from('leaves').update({ status: 'approved', approved_by: userId }).eq('id', id)
+    init()
+  }
+
+  async function handleReject(id) {
+    await supabase.from('leaves').update({ status: 'rejected' }).eq('id', id)
+    init()
   }
 
   return (
@@ -53,11 +99,11 @@ export default function Leaves() {
         </button>
       </div>
 
-      {me?.me && (
+      {leaveBalance && (
         <div className="grid grid-cols-3 gap-4">
           {['paid', 'sick', 'personal'].map((t) => (
             <div key={t} className={`p-4 rounded-xl border ${typeColors[t]} text-center`}>
-              <p className="text-2xl font-bold">{me.me.leaveBalance[t]}</p>
+              <p className="text-2xl font-bold">{leaveBalance[t]}</p>
               <p className="text-xs mt-1">{typeLabels[t]} restants</p>
             </div>
           ))}
@@ -101,11 +147,11 @@ export default function Leaves() {
         </form>
       )}
 
-      {pending?.pendingLeaves?.length > 0 && (
+      {pendingLeaves.length > 0 && (
         <div className="p-6 rounded-2xl border border-slate-700/60 bg-slate-800/30">
-          <h2 className="text-sm font-semibold uppercase tracking-widest text-slate-400 mb-4">Demandes en attente ({pending.pendingLeaves.length})</h2>
+          <h2 className="text-sm font-semibold uppercase tracking-widest text-slate-400 mb-4">Demandes en attente ({pendingLeaves.length})</h2>
           <div className="space-y-3">
-            {pending.pendingLeaves.map((leave) => (
+            {pendingLeaves.map((leave) => (
               <div key={leave.id} className="flex items-center justify-between p-4 rounded-xl bg-slate-800/50 border border-slate-700/50">
                 <div>
                   <p className="font-medium text-white">{leave.employee.fullName}</p>
@@ -114,11 +160,11 @@ export default function Leaves() {
                   {leave.reason && <p className="text-xs text-slate-500 mt-0.5">Motif : {leave.reason}</p>}
                 </div>
                 <div className="flex gap-2">
-                  <button onClick={() => approve({ variables: { id: leave.id } })}
+                  <button onClick={() => handleApprove(leave.id)}
                     className="p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20">
                     <Check size={16} />
                   </button>
-                  <button onClick={() => reject({ variables: { id: leave.id } })}
+                  <button onClick={() => handleReject(leave.id)}
                     className="p-2 rounded-lg bg-red-500/10 border border-red-500/30 text-red-400 hover:bg-red-500/20">
                     <X size={16} />
                   </button>
@@ -132,8 +178,8 @@ export default function Leaves() {
       <div className="p-6 rounded-2xl border border-slate-700/60 bg-slate-800/30">
         <h2 className="text-sm font-semibold uppercase tracking-widest text-slate-400 mb-4">Mes demandes</h2>
         <div className="space-y-3">
-          {myLeaves?.myLeaves?.length > 0 ? (
-            myLeaves.myLeaves.map((leave) => {
+          {myLeaves.length > 0 ? (
+            myLeaves.map((leave) => {
               const StatusIcon = statusIcons[leave.status]
               return (
                 <div key={leave.id} className="flex items-center justify-between p-4 rounded-xl bg-slate-800/50 border border-slate-700/50">

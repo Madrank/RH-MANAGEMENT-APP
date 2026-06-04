@@ -1,5 +1,5 @@
-import { useQuery } from '@apollo/client'
-import { GET_MY_REVIEWS } from '../graphql/queries'
+import { useState, useEffect } from 'react'
+import { supabase } from '../lib/supabase'
 import { ClipboardCheck, Star, CheckCircle, Clock } from 'lucide-react'
 
 const typeColors = {
@@ -15,8 +15,26 @@ const statusColors = {
 }
 
 export default function Reviews() {
-  const { data } = useQuery(GET_MY_REVIEWS)
-  const reviews = data?.myReviews || []
+  const [reviews, setReviews] = useState([])
+
+  useEffect(() => { load() }, [])
+
+  async function load() {
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) return
+    const { data } = await supabase
+      .from('reviews')
+      .select('*, reviewer:profiles!reviews_reviewer_id_fkey(first_name, last_name)')
+      .eq('employee_id', user.id)
+      .order('created_at', { ascending: false })
+    setReviews((data || []).map(r => ({
+      id: r.id, type: r.type, period: r.period, rating: r.rating,
+      goals: r.goals || [], achievements: r.achievements || [],
+      improvements: r.improvements || [], overallComment: r.overall_comment,
+      status: r.status, submittedAt: r.submitted_at, createdAt: r.created_at,
+      reviewer: r.reviewer ? { id: r.reviewer_id, firstName: r.reviewer.first_name, lastName: r.reviewer.last_name } : null
+    })))
+  }
 
   return (
     <div className="space-y-8">

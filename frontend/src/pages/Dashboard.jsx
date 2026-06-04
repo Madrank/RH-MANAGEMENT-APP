@@ -1,22 +1,68 @@
-import { useQuery } from '@apollo/client'
-import { GET_DASHBOARD, GET_ME } from '../graphql/queries'
+import { useEffect, useState } from 'react'
+import { supabase } from '../lib/supabase'
 import StatCard from '../components/StatCard'
 import BadgeItem from '../components/Badge'
 import { Users, CalendarClock, ClipboardCheck, Rocket, Euro, Star } from 'lucide-react'
 
 export default function Dashboard() {
-  const { data: dashData } = useQuery(GET_DASHBOARD)
-  const { data: userData } = useQuery(GET_ME)
+  const [stats, setStats] = useState(null)
+  const [pendingLeaves, setPendingLeaves] = useState([])
+  const [me, setMe] = useState(null)
+  const [badges, setBadges] = useState([])
 
-  const stats = dashData?.dashboardStats
-  const me = userData?.me
-  const badges = userData?.badges || []
+  useEffect(() => {
+    load()
+    const sub = supabase.channel('dash').on('postgres_changes', { event: '*', schema: 'public', table: 'leaves' }, load).subscribe()
+    return () => sub.unsubscribe()
+  }, [])
+
+  async function getUserId() {
+    const { data: { user } } = await supabase.auth.getUser()
+    return user?.id
+  }
+
+  async function load() {
+    const userId = await getUserId()
+    if (!userId) return
+
+    const { data: profile } = await supabase.from('profiles').select('*, manager:profiles!profiles_manager_id_fkey(first_name, last_name)').eq('id', userId).single()
+    if (profile) {
+      const { data: lb } = await supabase.from('leave_balances').select('*').eq('employee_id', userId).single()
+      const { data: ub } = await supabase.from('user_badges').select('badge_id').eq('user_id', userId)
+      const { data: ab } = await supabase.from('badges').select('*')
+      const bid = ub?.map(b => b.badge_id) || []
+      setMe({
+        ...profile,
+        fullName: `${profile.first_name} ${profile.last_name}`,
+        leaveBalance: lb || { paid: 0, sick: 0, personal: 0 },
+        manager: profile.manager ? { firstName: profile.manager.first_name, lastName: profile.manager.last_name } : null,
+        googleCalendarConnected: profile.google_cal
+      })
+      setBadges(ab?.filter(b => bid.includes(b.id)) || [])
+    }
+
+    const { data: leaves } = await supabase.from('leaves').select('id, type, start_date, end_date, status, employee_id, profiles!leaves_employee_id_fkey(first_name, last_name, position)').eq('status', 'pending')
+    const { count: totalEmployees } = await supabase.from('profiles').select('*', { count: 'exact', head: true })
+    const { count: pendingCount } = await supabase.from('leaves').select('*', { count: 'exact', head: true }).eq('status', 'pending')
+    const { count: activeOnboardings } = await supabase.from('onboardings').select('*', { count: 'exact', head: true }).eq('completed', false)
+    const { data: reviews } = await supabase.from('reviews').select('rating').eq('status', 'submitted')
+    const { data: payslips } = await supabase.from('pay_slips').select('net_salary')
+
+    const avgRating = reviews?.length ? (reviews.reduce((a, r) => a + r.rating, 0) / reviews.length) : 0
+    const monthlyPayroll = payslips?.reduce((a, p) => a + Number(p.net_salary), 0) || 0
+
+    setStats({ totalEmployees, pendingLeaves: pendingCount, upcomingReviews: reviews?.length || 0, activeOnboardings, monthlyPayroll, averageRating: avgRating })
+    setPendingLeaves((leaves || []).map(l => ({
+      id: l.id, type: l.type, startDate: l.start_date, endDate: l.end_date, status: l.status,
+      employee: { fullName: `${l.profiles?.first_name || ''} ${l.profiles?.last_name || ''}`, position: l.profiles?.position }
+    })))
+  }
 
   return (
     <div className="space-y-8">
       <div>
         <h1 className="text-3xl font-bold">
-          Bonjour, <span className="bg-gradient-to-r from-teal-400 to-sky-400 bg-clip-text text-transparent">{me?.firstName || 'Utilisateur'}</span>
+          Bonjour, <span className="bg-gradient-to-r from-teal-400 to-sky-400 bg-clip-text text-transparent">{me?.first_name || 'Utilisateur'}</span>
         </h1>
         <p className="text-slate-400 mt-1">{me?.position} — {me?.department}</p>
       </div>
@@ -34,8 +80,8 @@ export default function Dashboard() {
         <div className="p-6 rounded-2xl border border-slate-700/60 bg-slate-800/30">
           <h2 className="text-sm font-semibold uppercase tracking-widest text-slate-400 mb-4">Congés en attente</h2>
           <div className="space-y-3">
-            {dashData?.pendingLeaves?.length > 0 ? (
-              dashData.pendingLeaves.slice(0, 4).map((leave) => (
+            {pendingLeaves.length > 0 ? (
+              pendingLeaves.slice(0, 4).map((leave) => (
                 <div key={leave.id} className="flex items-center justify-between p-3 rounded-lg bg-slate-800/50 border border-slate-700/50">
                   <div>
                     <p className="text-sm font-medium text-white">{leave.employee.fullName}</p>
@@ -66,7 +112,7 @@ export default function Dashboard() {
         </div>
       </div>
 
-      {me && (
+      {me?.leaveBalance && (
         <div className="p-6 rounded-2xl border border-slate-700/60 bg-slate-800/30">
           <h2 className="text-sm font-semibold uppercase tracking-widest text-slate-400 mb-4">Solde de congés</h2>
           <div className="grid grid-cols-3 gap-4">

@@ -1,18 +1,46 @@
-import { useQuery, useMutation } from '@apollo/client'
-import { GET_ME } from '../graphql/queries'
-import { UPDATE_PROFILE } from '../graphql/mutations'
+import { useState, useEffect } from 'react'
+import { supabase } from '../lib/supabase'
 import BadgeItem from '../components/Badge'
 import { UserCircle, Mail, Briefcase, Calendar, MapPin, Award, Slack, CalendarDays, LogOut } from 'lucide-react'
 
 export default function Profile() {
-  const { data, loading } = useQuery(GET_ME)
-  const [updateProfile] = useMutation(UPDATE_PROFILE, { refetchQueries: [GET_ME] })
+  const [me, setMe] = useState(null)
+  const [badges, setBadges] = useState([])
+  const [allBadges, setAllBadges] = useState([])
+  const [loading, setLoading] = useState(true)
 
-  const me = data?.me
-  const badges = data?.badges || []
+  useEffect(() => { load() }, [])
 
-  const handleDisconnect = () => {
-    localStorage.removeItem('rh_user_id')
+  async function load() {
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) { setLoading(false); return }
+
+    const { data: profile } = await supabase.from('profiles').select('*, manager:profiles!profiles_manager_id_fkey(first_name, last_name)').eq('id', user.id).single()
+    const { data: lb } = await supabase.from('leave_balances').select('paid, sick, personal').eq('employee_id', user.id).single()
+    const { data: ub } = await supabase.from('user_badges').select('badge_id').eq('user_id', user.id)
+    const { data: ab } = await supabase.from('badges').select('*')
+
+    const bid = ub?.map(b => b.badge_id) || []
+    setAllBadges(ab || [])
+    setBadges(ab?.filter(b => bid.includes(b.id)) || [])
+
+    if (profile) {
+      setMe({
+        id: profile.id, firstName: profile.first_name, lastName: profile.last_name,
+        fullName: `${profile.first_name} ${profile.last_name}`,
+        email: profile.email, position: profile.position, department: profile.department,
+        avatar: profile.avatar, role: profile.role, hireDate: profile.hire_date,
+        points: profile.points, slackId: profile.slack_id,
+        googleCalendarConnected: profile.google_cal,
+        manager: profile.manager ? { firstName: profile.manager.first_name, lastName: profile.manager.last_name } : null,
+        leaveBalance: lb || { paid: 0, sick: 0, personal: 0 }
+      })
+    }
+    setLoading(false)
+  }
+
+  const handleDisconnect = async () => {
+    await supabase.auth.signOut()
     window.location.reload()
   }
 
@@ -144,7 +172,7 @@ export default function Profile() {
                 <CalendarDays size={16} className="text-slate-400" />
                 <div>
                   <p className="text-sm text-white">Google Calendar</p>
-                  <p className="text-xs text-slate-500">Synchronisation des événements</p>
+                  <p className="text-xs text-slate-400">Synchronisation des événements</p>
                 </div>
               </div>
               {me?.googleCalendarConnected ? (
@@ -162,12 +190,12 @@ export default function Profile() {
       <div className="p-6 rounded-2xl border border-slate-700/60 bg-slate-800/30">
         <h3 className="text-sm font-semibold uppercase tracking-widest text-slate-400 mb-4">Tous les badges disponibles</h3>
         <div className="flex flex-wrap gap-4">
-          {badges.map((b) => (
+          {allBadges.map((b) => (
             <BadgeItem key={b.id} badge={b} size="md" />
           ))}
         </div>
         <div className="mt-4 grid md:grid-cols-2 gap-3">
-          {badges.map((b) => (
+          {allBadges.map((b) => (
             <div key={b.id} className="p-3 rounded-lg bg-slate-800/50 border border-slate-700/50">
               <div className="flex items-center justify-between">
                 <p className="text-sm font-medium text-white">{b.name}</p>
