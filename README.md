@@ -1,14 +1,15 @@
 # GestRH — App de Gestion RH
 
-Application web full-stack de gestion des ressources humaines : congés, fiches de paie, entretiens annuels, onboarding gamifié avec badges et points.
+Application web de gestion des ressources humaines : congés, fiches de paie, entretiens annuels, onboarding gamifié avec badges et points. Propulsée par Supabase.
 
 ## Stack
 
 | Couche | Technologie |
 |--------|-------------|
-| **Frontend** | React 18 + Vite + Tailwind CSS + Apollo Client |
-| **Backend** | Node.js + Express + Apollo Server (GraphQL) |
-| **Base de données** | NeDB (fichier local, sans installation) |
+| **Frontend** | React 18 + Vite + Tailwind CSS |
+| **Backend** | Supabase (PostgreSQL + Auth + RLS + Storage) |
+| **Base de données** | PostgreSQL (via Supabase) |
+| **Auth** | Supabase Auth (email/password, RLS) |
 | **Icônes** | Lucide React |
 
 ## Fonctionnalités
@@ -24,114 +25,82 @@ Application web full-stack de gestion des ressources humaines : congés, fiches 
 
 ```
 rh-management-app/
-├── backend/
-│   └── src/
-│       ├── db/
-│       │   ├── datastores.js     # Initialisation NeDB
-│       │   └── helpers.js        # Utilitaires de transformation
-│       ├── graphql/
-│       │   ├── typeDefs.js       # Schéma GraphQL
-│       │   └── resolvers.js      # Résolveurs (queries + mutations)
-│       ├── seed.js               # Données de démonstration
-│       └── server.js             # Point d'entrée Express + Apollo
-├── frontend/
-│   └── src/
-│       ├── components/           # Sidebar, StatCard, BadgeItem, Layout
-│       ├── graphql/              # Client Apollo, queries, mutations
-│       └── pages/                # Dashboard, Congés, Paie, Entretiens, Onboarding, Profil
-└── README.md
+└── frontend/
+    └── src/
+        ├── components/       # Sidebar, StatCard, BadgeItem, Layout
+        ├── hooks/            # Hooks Supabase (useSupabase)
+        ├── lib/              # Client Supabase
+        └── pages/            # Dashboard, Congés, Paie, Entretiens, Onboarding, Profil
 ```
+
+## Schéma de la base de données
+
+| Table | Description |
+|-------|-------------|
+| `profiles` | Employés (liée à `auth.users`) |
+| `badges` | Badges disponibles |
+| `user_badges` | Badges débloqués (many-to-many) |
+| `leaves` | Demandes de congés |
+| `leave_balances` | Soldes de congés (1:1 avec profiles) |
+| `pay_slips` | Fiches de paie |
+| `reviews` | Entretiens annuels |
+| `onboardings` | Parcours d'intégration |
+
+Row Level Security (RLS) activée : chaque employé ne voit que ses données, les admins voient tout.
 
 ## Installation
 
+### 1. Cloner le dépôt
+
 ```bash
-# 1. Cloner le dépôt
 git clone https://github.com/Madrank/RH-MANAGEMENT-APP.git
 cd RH-MANAGEMENT-APP
-
-# 2. Installer les dépendances
-cd backend && npm install
-cd ../frontend && npm install
-cd ..
-
-# 3. Initialiser les données de démonstration
-cd backend && npm run seed
 ```
 
-## Lancement
+### 2. Configurer Supabase
 
-Démarre le backend (port 4000) :
+1. Crée un projet sur [supabase.com](https://supabase.com)
+2. Exécute le script SQL `gestrh-supabase-migration.sql` dans l'éditeur SQL
+3. Crée les utilisateurs dans **Authentication > Users**
+4. Copie les clés dans **Project Settings > API**
 
-```bash
-cd backend
-npm run dev
-```
-
-Dans un autre terminal, démarre le frontend (port 5173) :
+### 3. Configurer le frontend
 
 ```bash
 cd frontend
+cp .env.example .env
+```
+
+Remplis `VITE_SUPABASE_URL` et `VITE_SUPABASE_ANON_KEY` dans le fichier `.env`.
+
+### 4. Installer et lancer
+
+```bash
+npm install
 npm run dev
 ```
 
-Ouvre **http://localhost:5173** et clique sur un profil pour te connecter.
+Ouvre **http://localhost:5173** et connecte-toi avec un des comptes de démonstration.
 
-## API GraphQL
+## Comptes de démonstration
 
-Le playground GraphQL est accessible sur **http://localhost:4000/graphql**.
-
-### Queries principales
-
-| Query | Description |
-|-------|-------------|
-| `me` | Utilisateur connecté |
-| `myLeaves` | Mes congés |
-| `pendingLeaves` | Congés en attente (manager) |
-| `myPaySlips` | Mes fiches de paie |
-| `myReviews` | Mes entretiens |
-| `myOnboarding` | Mon onboarding |
-| `dashboardStats` | Statistiques du dashboard |
-| `badges` | Tous les badges disponibles |
-
-### Mutations principales
-
-| Mutation | Description |
-|----------|-------------|
-| `createLeave(input)` | Nouvelle demande de congé |
-| `approveLeave(id)` | Approuver un congé |
-| `rejectLeave(id)` | Refuser un congé |
-| `completeOnboardingTask(taskTitle)` | Valider une tâche onboarding |
-| `assignBuddy(employeeId, buddyId)` | Assigner un buddy |
-| `updateProfile(input)` | Modifier son profil |
-| `connectSlack(slackId)` | Connecter Slack |
-| `connectGoogleCalendar` | Connecter Google Calendar |
-
-## Données de démonstration
-
-4 utilisateurs préconfigurés :
-
-| Nom | Rôle | Email |
-|-----|------|-------|
-| Sophie Laurent | CTO (admin) | sophie.laurent@company.com |
-| Lucas Moreau | Développeur Fullstack | lucas.moreau@company.com |
-| Emma Petit | Designer UX | emma.petit@company.com |
-| Thomas Bernard | DevOps Engineer | thomas.bernard@company.com |
+| Nom | Rôle | Email | Mot de passe |
+|-----|------|-------|-------------|
+| Sophie Laurent | CTO (admin) | sophie.laurent@company.com | password123 |
+| Lucas Moreau | Développeur Fullstack | lucas.moreau@company.com | password123 |
+| Emma Petit | Designer UX | emma.petit@company.com | password123 |
+| Thomas Bernard | DevOps Engineer | thomas.bernard@company.com | password123 |
 
 ## Authentification
 
-L'app utilise un système simplifié : l'ID utilisateur est passé via l'en-tête HTTP `x-user-id`. La page de connexion liste les profils disponibles et stocke l'ID dans `localStorage`.
+L'authentification est gérée par **Supabase Auth** (email + mot de passe). La page de connexion propose des boutons de connexion rapide pour les comptes de démo.
 
 ## Scripts
 
 ```bash
-# Backend
-npm run dev     # Démarrer le serveur
-npm run seed    # Réinitialiser les données de demo
-
-# Frontend
-npm run dev     # Démarrer le serveur de dev
-npm run build   # Builder pour la production
-npm run preview # Prévisualiser le build
+npm run dev       # Démarrer le serveur de dev
+npm run build     # Builder pour la production
+npm run preview   # Prévisualiser le build
 ```
 
 ## Auteur
